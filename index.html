@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Laur's Full POTS, Sleep & Weather Dashboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="https://jsdelivr.net"></script>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -28,12 +28,13 @@
       background: #3b82f6;
       color: white;
       border: none;
-      padding: 8px 13px;
+      padding: 8px 12px;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
     }
+    button.trigger-btn { background: #eab308; color: #0f172a; }
     button.secondary { background: #334155; }
     button.active-range { background: #0ea5e9; outline: 2px solid #7dd3fc; }
     .range-bar { display: flex; gap: 6px; margin-bottom: 14px; overflow-x: auto; }
@@ -60,19 +61,68 @@
       margin-bottom: 14px;
     }
     .chart-title { font-size: 12.5px; font-weight: 600; color: #e2e8f0; margin-bottom: 8px; }
+    .trigger-log-list {
+      max-height: 130px;
+      overflow-y: auto;
+      font-size: 12px;
+      color: #fde047;
+      margin-top: 6px;
+    }
+    .trigger-item {
+      padding: 4px 0;
+      border-bottom: 1px solid #334155;
+      display: flex;
+      justify-content: space-between;
+    }
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.85);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal {
+      background: #1e293b;
+      border: 1px solid #475569;
+      border-radius: 14px;
+      padding: 16px;
+      width: 100%;
+      max-width: 380px;
+    }
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin: 12px 0;
+    }
+    .modal input {
+      width: 100%;
+      padding: 9px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: white;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
   </style>
 </head>
 <body>
-
   <div class="header">
     <div>
       <h2 style="margin:0; font-size: 19px;">Laur's POTS & Sleep Lab</h2>
       <small id="status" style="color:#94a3b8;">Disconnected</small>
     </div>
     <div class="btn-row">
-      <button id="connectBtn">Connect Pod</button>
-      <button id="exportBtn" class="secondary">CSV</button>
+      <button id="connectBtn">Connect</button>
+      <button id="openTriggerBtn" class="trigger-btn">+ Trigger</button>
+      <button id="exportBtn" class="secondary">Save CSV</button>
+      <button id="importBtn" class="secondary">Load CSV</button>
       <button id="clearBtn" class="secondary">Clear</button>
+      <input type="file" id="csvFileInput" accept=".csv" style="display:none;" />
     </div>
   </div>
 
@@ -137,10 +187,36 @@
       <div class="val" id="batVal" style="color:#4ade80;">--%</div>
       <div class="sub" id="logCountSub">0 saved logs</div>
     </div>
+
+    <div class="card" style="grid-column: span 2;">
+      <div class="label">Marked Triggers & Symptoms</div>
+      <div class="trigger-log-list" id="triggerList">No triggers marked in this window.</div>
+    </div>
+  </div>
+
+  <!-- Trigger Modal -->
+  <div class="modal-backdrop" id="triggerModal">
+    <div class="modal">
+      <h3 style="margin:0 0 6px 0; font-size:16px;">Mark Trigger / Symptom</h3>
+      <small style="color:#94a3b8;">Drops a timestamped marker onto your graphs & CSV</small>
+      <div class="preset-grid">
+        <button class="secondary preset-trigger" data-note="Dizzy / Lightheaded">Dizzy / Lightheaded</button>
+        <button class="secondary preset-trigger" data-note="Stood Up">Stood Up</button>
+        <button class="secondary preset-trigger" data-note="Overheated / Hot">Overheated / Hot</button>
+        <button class="secondary preset-trigger" data-note="Fatigue / Brain Fog">Fatigue / Fog</button>
+        <button class="secondary preset-trigger" data-note="Heart Racing">Heart Racing</button>
+        <button class="secondary preset-trigger" data-note="Hydrated / Salt">Hydrated / Salt</button>
+      </div>
+      <input type="text" id="customTriggerInput" placeholder="Or type custom trigger / note..." />
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button class="secondary" id="closeTriggerBtn">Cancel</button>
+        <button class="trigger-btn" id="saveCustomTriggerBtn">Save Marker</button>
+      </div>
+    </div>
   </div>
 
   <div class="chart-box">
-    <div class="chart-title">1. Heart Rate (BPM) & Exact Arm Tilt Angle (0° Lying -> 90° Standing)</div>
+    <div class="chart-title">1. Heart Rate (BPM), Arm Tilt (0-90°) & Marked Triggers (Yellow Triangles)</div>
     <canvas id="hrTiltChart"></canvas>
   </div>
 
@@ -173,8 +249,7 @@
     <div class="chart-title">7. Pod Battery Level (%)</div>
     <canvas id="batChart"></canvas>
   </div>
-
-  <script>
+    <script>
     const DEVICE_NAME  = "laurs_pots_pod";
     const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
     const CHAR_UUID    = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
@@ -198,8 +273,9 @@
       data: {
         labels: [],
         datasets: [
-          { label: "BPM", data: [], borderColor: "#f87171", tension: 0.25, pointRadius: 2, yAxisID: "y" },
-          { label: "Arm Tilt (0-90°)", data: [], borderColor: "#60a5fa", backgroundColor: "rgba(96,165,250,0.15)", fill: true, tension: 0.2, pointRadius: 1, yAxisID: "y1" }
+          { label: "BPM", data: [], borderColor: "#f87171", tension: 0.25, spanGaps: true, pointRadius: 2, yAxisID: "y" },
+          { label: "Arm Tilt (0-90°)", data: [], borderColor: "#60a5fa", backgroundColor: "rgba(96,165,250,0.15)", fill: true, tension: 0.2, spanGaps: true, pointRadius: 1, yAxisID: "y1" },
+          { label: "Trigger Event", data: [], borderColor: "#eab308", backgroundColor: "#eab308", showLine: false, pointRadius: 6, pointStyle: "triangle", yAxisID: "y" }
         ]
       },
       options: { ...baseOpts, scales: { x: baseOpts.scales.x, y: { position: "left", ticks: { color: "#f87171" }, grid: { color: "#334155" } }, y1: { position: "right", min: 0, max: 90, ticks: { color: "#60a5fa" }, grid: { drawOnChartArea: false } } } }
@@ -222,7 +298,7 @@
       data: {
         labels: [],
         datasets: [
-          { label: "Skin Temp (°F)", data: [], borderColor: "#fbbf24", tension: 0.25, pointRadius: 2, yAxisID: "y" },
+          { label: "Skin Temp (°F)", data: [], borderColor: "#fbbf24", tension: 0.25, spanGaps: true, pointRadius: 2, yAxisID: "y" },
           { label: "Breaths/Min", data: [], borderColor: "#f472b6", tension: 0.25, spanGaps: true, pointRadius: 2, yAxisID: "y1" }
         ]
       },
@@ -234,21 +310,21 @@
       data: {
         labels: [],
         datasets: [
-          { label: "Accel Motion (m/s²)", data: [], borderColor: "#c084fc", backgroundColor: "rgba(192,132,252,0.18)", fill: true, tension: 0.2, pointRadius: 1, yAxisID: "y" },
-          { label: "Gyro Turn (°/s)", data: [], borderColor: "#fb923c", tension: 0.2, pointRadius: 1, yAxisID: "y1" }
+          { label: "Accel Motion (m/s²)", data: [], borderColor: "#c084fc", backgroundColor: "rgba(192,132,252,0.18)", fill: true, tension: 0.2, spanGaps: true, pointRadius: 1, yAxisID: "y" },
+          { label: "Gyro Turn (°/s)", data: [], borderColor: "#fb923c", tension: 0.2, spanGaps: true, pointRadius: 1, yAxisID: "y1" }
         ]
       },
       options: { ...baseOpts, scales: { x: baseOpts.scales.x, y: { position: "left", beginAtZero: true, ticks: { color: "#c084fc" }, grid: { color: "#334155" } }, y1: { position: "right", beginAtZero: true, ticks: { color: "#fb923c" }, grid: { drawOnChartArea: false } } } }
     });
-    
+
     const axesChart = new Chart(document.getElementById("axesChart"), {
       type: "line",
       data: {
         labels: [],
         datasets: [
-          { label: "Accel X", data: [], borderColor: "#f87171", tension: 0.2, pointRadius: 0 },
-          { label: "Accel Y", data: [], borderColor: "#4ade80", tension: 0.2, pointRadius: 0 },
-          { label: "Accel Z", data: [], borderColor: "#38bdf8", tension: 0.2, pointRadius: 0 }
+          { label: "Accel X", data: [], borderColor: "#f87171", tension: 0.2, spanGaps: true, pointRadius: 0 },
+          { label: "Accel Y", data: [], borderColor: "#4ade80", tension: 0.2, spanGaps: true, pointRadius: 0 },
+          { label: "Accel Z", data: [], borderColor: "#38bdf8", tension: 0.2, spanGaps: true, pointRadius: 0 }
         ]
       },
       options: { ...baseOpts, scales: { x: baseOpts.scales.x, y: { min: -11, max: 11, ticks: { color: "#94a3b8" }, grid: { color: "#334155" } } } }
@@ -271,7 +347,7 @@
       data: {
         labels: [],
         datasets: [
-          { label: "Battery %", data: [], borderColor: "#4ade80", backgroundColor: "rgba(74,222,128,0.15)", fill: true, tension: 0.2, pointRadius: 1 }
+          { label: "Battery %", data: [], borderColor: "#4ade80", backgroundColor: "rgba(74,222,128,0.15)", fill: true, tension: 0.2, spanGaps: true, pointRadius: 1 }
         ]
       },
       options: { ...baseOpts, scales: { x: baseOpts.scales.x, y: { min: 0, max: 100, ticks: { color: "#4ade80" }, grid: { color: "#334155" } } } }
@@ -306,12 +382,7 @@
         try {
           const lat = pos.coords.latitude.toFixed(4);
           const lon = pos.coords.longitude.toFixed(4);
-          const url =
-  `https://api.open-meteo.com/v1/forecast` +
-  `?latitude=${lat}&longitude=${lon}` +
-  `&current=temperature_2m,relative_humidity_2m,pressure_msl` +
-  `&hourly=temperature_2m,relative_humidity_2m,pressure_msl` +
-  `&temperature_unit=fahrenheit&past_days=7&forecast_days=1`;
+          const url = `https://open-meteo.com{lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,pressure_msl&hourly=temperature_2m,relative_humidity_2m,pressure_msl&temperature_unit=fahrenheit&past_days=7&forecast_days=1`;
           const res = await fetch(url);
           const data = await res.json();
 
@@ -347,11 +418,23 @@
       logs.sort((a, b) => a.ts - b.ts);
       const cutoff = Date.now() - (selectedHours * 3600 * 1000);
       const filtered = (selectedHours >= 9999) ? logs : logs.filter(r => r.ts >= cutoff);
+      const sensorLogs = filtered.filter(r => !r.isTriggerOnly);
 
       document.getElementById("logCountSub").textContent = `${logs.length} total saved logs`;
 
-      if (filtered.length > 0) {
-        const latest = filtered.at(-1);
+      // Render Trigger List Card
+      const triggerEvents = filtered.filter(r => r.trigger && r.trigger.length > 0);
+      const triggerListEl = document.getElementById("triggerList");
+      if (triggerEvents.length === 0) {
+        triggerListEl.textContent = "No triggers marked in this window.";
+      } else {
+        triggerListEl.innerHTML = triggerEvents.slice().reverse().map(t =>
+          `<div class="trigger-item"><span><b>${t.time}</b> — ${t.trigger}</span><span>${t.bpm > 0 ? t.bpm.toFixed(0) + " BPM" : ""}</span></div>`
+        ).join("");
+      }
+
+      if (sensorLogs.length > 0) {
+        const latest = sensorLogs.at(-1);
 
         document.getElementById("bpmVal").textContent = latest.bpm > 0 ? `${latest.bpm.toFixed(0)} BPM` : "No Contact";
         document.getElementById("spo2Val").textContent = latest.spo2 > 70 ? `${latest.spo2.toFixed(1)}%` : "--%";
@@ -365,22 +448,22 @@
         batEl.textContent = `${latest.bat}%`;
         batEl.style.color = latest.bat <= 20 ? "#f87171" : "#4ade80";
 
-        const validBPMs = filtered.filter(r => r.bpm > 35).map(r => r.bpm);
+        const validBPMs = sensorLogs.filter(r => r.bpm > 35).map(r => r.bpm);
         document.getElementById("bpmSub").textContent = `Min Resting: ${validBPMs.length ? Math.min(...validBPMs).toFixed(0) : "--"} BPM`;
 
-        const validSpo2 = filtered.filter(r => r.spo2 > 70).map(r => r.spo2);
+        const validSpo2 = sensorLogs.filter(r => r.spo2 > 70).map(r => r.spo2);
         document.getElementById("spo2Sub").textContent = `Window Min: ${validSpo2.length ? Math.min(...validSpo2).toFixed(1) : "--"}%`;
 
-        const stillHRVs = filtered.filter(r => r.still === 1 && r.hrv > 0).map(r => r.hrv);
+        const stillHRVs = sensorLogs.filter(r => r.still === 1 && r.hrv > 0).map(r => r.hrv);
         document.getElementById("hrvSub").textContent = `Still Avg: ${stillHRVs.length ? (stillHRVs.reduce((a, b) => a + b, 0) / stillHRVs.length).toFixed(0) : "--"} ms`;
 
-        const validTemps = filtered.filter(r => r.tempF > 50).map(r => r.tempF);
+        const validTemps = sensorLogs.filter(r => r.tempF > 50).map(r => r.tempF);
         if (validTemps.length) {
           document.getElementById("tempSub").textContent = `${Math.min(...validTemps).toFixed(1)}° – ${Math.max(...validTemps).toFixed(1)}°F`;
         }
 
-        const lyingBPMs = filtered.filter(r => r.posture === 0 && r.bpm > 35).map(r => r.bpm);
-        const standBPMs = filtered.filter(r => r.posture === 1 && r.bpm > 35).map(r => r.bpm);
+        const lyingBPMs = sensorLogs.filter(r => r.posture === 0 && r.bpm > 35).map(r => r.bpm);
+        const standBPMs = sensorLogs.filter(r => r.posture === 1 && r.bpm > 35).map(r => r.bpm);
         if (lyingBPMs.length && standBPMs.length) {
           const avgLie = lyingBPMs.reduce((a, b) => a + b, 0) / lyingBPMs.length;
           const avgStand = standBPMs.reduce((a, b) => a + b, 0) / standBPMs.length;
@@ -390,40 +473,41 @@
           document.getElementById("orthoSub").textContent = `Need lying + stand data`;
         }
 
-        const sleepMins = filtered.filter(r => r.posture === 0 && r.still === 1).length;
-        const stillPct = ((filtered.filter(r => r.still === 1).length / filtered.length) * 100).toFixed(0);
+        const sleepMins = sensorLogs.filter(r => r.posture === 0 && r.still === 1).length;
+        const stillPct = ((sensorLogs.filter(r => r.still === 1).length / sensorLogs.length) * 100).toFixed(0);
         document.getElementById("sleepVal").textContent = `${Math.floor(sleepMins / 60)}h ${sleepMins % 60}m`;
         document.getElementById("motionSub").textContent = `Stillness: ${stillPct}%`;
       }
 
       const step = Math.max(1, Math.floor(filtered.length / 250));
-      const d = filtered.filter((_, idx) => idx % step === 0);
+      const d = filtered.filter((r, idx) => idx % step === 0 || r.trigger);
       const labels = d.map(r => r.time);
 
       hrTiltChart.data.labels = labels;
-      hrTiltChart.data.datasets.at(0).data = d.map(r => r.bpm > 0 ? r.bpm : null);
-      hrTiltChart.data.datasets.at(1).data = d.map(r => r.tiltDeg);
+      hrTiltChart.data.datasets.at(0).data = d.map(r => (!r.isTriggerOnly && r.bpm > 0) ? r.bpm : null);
+      hrTiltChart.data.datasets.at(1).data = d.map(r => !r.isTriggerOnly ? r.tiltDeg : null);
+      hrTiltChart.data.datasets.at(2).data = d.map(r => r.trigger ? (r.bpm > 0 ? r.bpm : 80) : null);
       hrTiltChart.update();
 
       hrvSpo2Chart.data.labels = labels;
-      hrvSpo2Chart.data.datasets.at(0).data = d.map(r => (r.still === 1 && r.hrv > 0) ? r.hrv : null);
-      hrvSpo2Chart.data.datasets.at(1).data = d.map(r => r.spo2 > 70 ? r.spo2 : null);
+      hrvSpo2Chart.data.datasets.at(0).data = d.map(r => (!r.isTriggerOnly && r.still === 1 && r.hrv > 0) ? r.hrv : null);
+      hrvSpo2Chart.data.datasets.at(1).data = d.map(r => (!r.isTriggerOnly && r.spo2 > 70) ? r.spo2 : null);
       hrvSpo2Chart.update();
 
       tempRespChart.data.labels = labels;
-      tempRespChart.data.datasets.at(0).data = d.map(r => r.tempF > 50 ? r.tempF : null);
-      tempRespChart.data.datasets.at(1).data = d.map(r => r.respRate > 0 ? r.respRate : null);
+      tempRespChart.data.datasets.at(0).data = d.map(r => (!r.isTriggerOnly && r.tempF > 50) ? r.tempF : null);
+      tempRespChart.data.datasets.at(1).data = d.map(r => (!r.isTriggerOnly && r.respRate > 0) ? r.respRate : null);
       tempRespChart.update();
 
       imuChart.data.labels = labels;
-      imuChart.data.datasets.at(0).data = d.map(r => r.motion);
-      imuChart.data.datasets.at(1).data = d.map(r => r.gyroDps);
+      imuChart.data.datasets.at(0).data = d.map(r => !r.isTriggerOnly ? r.motion : null);
+      imuChart.data.datasets.at(1).data = d.map(r => !r.isTriggerOnly ? r.gyroDps : null);
       imuChart.update();
 
       axesChart.data.labels = labels;
-      axesChart.data.datasets.at(0).data = d.map(r => r.ax);
-      axesChart.data.datasets.at(1).data = d.map(r => r.ay);
-      axesChart.data.datasets.at(2).data = d.map(r => r.az);
+      axesChart.data.datasets.at(0).data = d.map(r => !r.isTriggerOnly ? r.ax : null);
+      axesChart.data.datasets.at(1).data = d.map(r => !r.isTriggerOnly ? r.ay : null);
+      axesChart.data.datasets.at(2).data = d.map(r => !r.isTriggerOnly ? r.az : null);
       axesChart.update();
 
       wxChart.data.labels = labels;
@@ -432,10 +516,52 @@
       wxChart.update();
 
       batChart.data.labels = labels;
-      batChart.data.datasets.at(0).data = d.map(r => r.bat);
+      batChart.data.datasets.at(0).data = d.map(r => !r.isTriggerOnly ? r.bat : null);
       batChart.update();
     }
 
+    // Trigger Marker Modal Logic
+    const triggerModal = document.getElementById("triggerModal");
+    function addTriggerMarker(noteText) {
+      if (!noteText || !noteText.trim()) return;
+      const now = Date.now();
+      const time = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const latestSensor = logs.filter(r => !r.isTriggerOnly).at(-1);
+      const wx = lookupWxForTimestamp(now);
+
+      logs.push({
+        ts: now,
+        time,
+        isTriggerOnly: true,
+        trigger: noteText.trim(),
+        bpm: latestSensor ? latestSensor.bpm : 0,
+        hrv: 0, spo2: 0, still: 1, tempF: 0, posture: 0, tiltDeg: 0,
+        motion: 0, gyroDps: 0, respRate: 0, ax: 0, ay: 0, az: 0,
+        bat: latestSensor ? latestSensor.bat : 0,
+        outTempF: wx ? wx.outTempF : null,
+        humidity: wx ? wx.humidity : null,
+        pressure: wx ? wx.pressure : null
+      });
+      localStorage.setItem("potsLogs", JSON.stringify(logs));
+      triggerModal.style.display = "none";
+      document.getElementById("customTriggerInput").value = "";
+      refreshDashboard();
+    }
+
+    document.getElementById("openTriggerBtn").addEventListener("click", () => {
+      triggerModal.style.display = "flex";
+    });
+    document.getElementById("closeTriggerBtn").addEventListener("click", () => {
+      triggerModal.style.display = "none";
+    });
+    document.querySelectorAll(".preset-trigger").forEach(btn => {
+      btn.addEventListener("click", () => addTriggerMarker(btn.dataset.note));
+    });
+    document.getElementById("saveCustomTriggerBtn").addEventListener("click", () => {
+      addTriggerMarker(document.getElementById("customTriggerInput").value);
+    });
+
+    // Time Window Buttons
     document.querySelectorAll(".range-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".range-btn").forEach(b => b.classList.remove("active-range"));
@@ -447,6 +573,7 @@
 
     refreshDashboard();
 
+    // Connect over Web Bluetooth
     document.getElementById("connectBtn").addEventListener("click", async () => {
       try {
         const device = await navigator.bluetooth.requestDevice({
@@ -486,7 +613,8 @@
           const wx = lookupWxForTimestamp(recordTs);
 
           logs.push({
-            ts: recordTs, time, bpm, hrv, spo2, still, tempF, posture, tiltDeg,
+            ts: recordTs, time, isTriggerOnly: false, trigger: "",
+            bpm, hrv, spo2, still, tempF, posture, tiltDeg,
             motion, gyroDps, respRate, ax, ay, az, bat,
             outTempF: wx ? wx.outTempF : null,
             humidity: wx ? wx.humidity : null,
@@ -500,9 +628,10 @@
       }
     });
 
+    // Save CSV
     document.getElementById("exportBtn").addEventListener("click", () => {
-      const header = "iso_timestamp,local_time,bpm,hrv_ms,spo2_pct,is_still,skin_temp_f,posture_upright,tilt_deg,accel_motion,gyro_dps,resp_rate_bpm,accel_x,accel_y,accel_z,battery_pct,outdoor_temp_f,humidity_pct,pressure_hpa\n";
-      const rows = logs.map(r => `${new Date(r.ts).toISOString()},${r.time},${r.bpm},${r.hrv},${r.spo2},${r.still},${r.tempF},${r.posture},${r.tiltDeg},${r.motion},${r.gyroDps},${r.respRate},${r.ax},${r.ay},${r.az},${r.bat},${r.outTempF ?? ""},${r.humidity ?? ""},${r.pressure ?? ""}`).join("\n");
+      const header = "iso_timestamp,local_time,trigger_note,bpm,hrv_ms,spo2_pct,is_still,skin_temp_f,posture_upright,tilt_deg,accel_motion,gyro_dps,resp_rate_bpm,accel_x,accel_y,accel_z,battery_pct,outdoor_temp_f,humidity_pct,pressure_hpa\n";
+      const rows = logs.map(r => `${new Date(r.ts).toISOString()},${r.time},"${(r.trigger || "").replace(/"/g, '""')}",${r.bpm},${r.hrv},${r.spo2},${r.still},${r.tempF},${r.posture},${r.tiltDeg},${r.motion},${r.gyroDps},${r.respRate},${r.ax},${r.ay},${r.az},${r.bat},${r.outTempF ?? ""},${r.humidity ?? ""},${r.pressure ?? ""}`).join("\n");
       const blob = new Blob([header + rows], { type: "text/csv" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -510,8 +639,64 @@
       a.click();
     });
 
+    // Load CSV for Comparison
+    const csvFileInput = document.getElementById("csvFileInput");
+    document.getElementById("importBtn").addEventListener("click", () => csvFileInput.click());
+    csvFileInput.addEventListener("change", (e) => {
+      const file = e.target.files.at(0);
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const lines = ev.target.result.split(/\r?\n/).slice(1);
+        let importedCount = 0;
+        lines.forEach(line => {
+          if (!line.trim()) return;
+          const cols = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || line.split(",");
+          if (cols.length >= 16) {
+            const ts = new Date(cols.at(0)).getTime();
+            if (!isNaN(ts)) {
+              const triggerStr = (cols.at(2) || "").replace(/^"|"$/g, "");
+              const bpm = Number(cols.at(3));
+              logs.push({
+                ts,
+                time: cols.at(1),
+                isTriggerOnly: triggerStr.length > 0 && bpm === 0,
+                trigger: triggerStr,
+                bpm,
+                hrv: Number(cols.at(4)),
+                spo2: Number(cols.at(5)),
+                still: Number(cols.at(6)),
+                tempF: Number(cols.at(7)),
+                posture: Number(cols.at(8)),
+                tiltDeg: Number(cols.at(9)),
+                motion: Number(cols.at(10)),
+                gyroDps: Number(cols.at(11)),
+                respRate: Number(cols.at(12)),
+                ax: Number(cols.at(13)),
+                ay: Number(cols.at(14)),
+                az: Number(cols.at(15)),
+                bat: Number(cols.at(16) || 0),
+                outTempF: cols.at(17) ? Number(cols.at(17)) : null,
+                humidity: cols.at(18) ? Number(cols.at(18)) : null,
+                pressure: cols.at(19) ? Number(cols.at(19)) : null
+              });
+              importedCount++;
+            }
+          }
+        });
+        localStorage.setItem("potsLogs", JSON.stringify(logs));
+        selectedHours = 9999;
+        document.querySelectorAll(".range-btn").forEach(b => b.classList.remove("active-range"));
+        document.querySelector('[data-hours="9999"]').classList.add("active-range");
+        refreshDashboard();
+        alert(`Loaded ${importedCount} historical points! Switched view to "All Logs".`);
+      };
+      reader.readAsText(file);
+    });
+
+    // Clear Storage
     document.getElementById("clearBtn").addEventListener("click", () => {
-      if (confirm("Clear all saved phone logs? (Export CSV first if you want a backup)")) {
+      if (confirm("Clear all saved phone logs? (Tap Save CSV first if you want a backup)")) {
         logs = [];
         localStorage.removeItem("potsLogs");
         refreshDashboard();
